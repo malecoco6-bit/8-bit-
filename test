@@ -1,0 +1,479 @@
+-- gamesense-style UI library
+-- local Library = loadstring(readfile("ui_library.lua"))()
+
+local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local CoreGui = game:GetService("CoreGui")
+
+local Library = {}
+
+local function noop() end
+
+function Library.new(options)
+	options = options or {}
+
+	if _G.uiLibraryGui then _G.uiLibraryGui:Destroy() end
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "UILibrary"
+	gui.ResetOnSpawn = false
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	gui.Parent = (gethui and gethui()) or CoreGui
+	_G.uiLibraryGui = gui
+
+	local BLACK, WHITE = Color3.new(0, 0, 0), Color3.new(1, 1, 1)
+	local GREEN, BOX_OFF = Color3.fromRGB(140, 190, 35), Color3.fromRGB(58, 58, 58)
+	local BG, TEXT, DIM = Color3.fromRGB(14, 14, 14), Color3.fromRGB(200, 200, 200), Color3.fromRGB(107, 107, 107)
+
+	local function make(class, props, parent)
+		local object = Instance.new(class)
+		if object:IsA("GuiObject") then object.BorderSizePixel = 0 end
+		if object:IsA("GuiButton") then object.AutoButtonColor = false end
+		if object:IsA("TextLabel") or object:IsA("TextButton") then
+			object.Font, object.TextSize, object.TextColor3, object.Text = Enum.Font.SourceSans, 11, TEXT, ""
+			object.BackgroundTransparency = 1
+		end
+		for key, value in pairs(props) do object[key] = value end
+		object.Parent = parent
+		return object
+	end
+
+	local function outline(object, color)
+		make("UIStroke", {Color = color or BLACK, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, object)
+	end
+
+	-- gamesense-style shading: lighter at the top, darker at the bottom
+	local function shade(object, bottom)
+		make("UIGradient", {Rotation = 90, Color = ColorSequence.new(WHITE, Color3.fromRGB(bottom, bottom, bottom))}, object)
+	end
+
+	local main = make("Frame", {Size = UDim2.fromOffset(300, 320), Position = UDim2.new(0.5, -150, 0.5, -160),
+		BackgroundColor3 = BG, Active = true}, gui)
+	outline(main, Color3.fromRGB(36, 36, 36))
+	shade(main, 170)
+	local title = make("TextButton", {Size = UDim2.new(1, 0, 0, 18), Text = options.title or "menu"}, main)
+	local tabBar = make("Frame", {Position = UDim2.fromOffset(9, 22), Size = UDim2.new(1, -18, 0, 16),
+		BackgroundTransparency = 1}, main)
+	make("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 14),
+		SortOrder = Enum.SortOrder.LayoutOrder}, tabBar)
+
+	local order = 0
+	local function nextOrder()
+		order += 1
+		return order
+	end
+
+	local pages, popup, popupSwatch = {}, nil, nil
+
+	local function closePopup()
+		if popup then popup:Destroy() end
+		popup, popupSwatch = nil, nil
+	end
+
+	local function addTab(name)
+		local page = make("Frame", {Position = UDim2.fromOffset(9, 44), Size = UDim2.new(1, -18, 1, -50),
+			BackgroundTransparency = 1, Visible = #pages == 0}, main)
+		make("UIListLayout", {Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder}, page)
+		local button = make("TextButton", {Size = UDim2.fromOffset(0, 16), AutomaticSize = Enum.AutomaticSize.X, Text = name,
+			TextColor3 = #pages == 0 and TEXT or DIM, LayoutOrder = nextOrder()}, tabBar)
+		table.insert(pages, {page = page, button = button})
+		button.MouseButton1Click:Connect(function()
+			closePopup()
+			for _, tab in ipairs(pages) do
+				tab.page.Visible = tab.page == page
+				tab.button.TextColor3 = tab.page == page and TEXT or DIM
+			end
+		end)
+		return page
+	end
+
+	-- dragging (window and color picker)
+	local drag = nil
+	local function draggable(object, onMove)
+		object.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 then
+				drag = onMove
+				onMove(input.Position)
+			end
+		end)
+	end
+
+	local dragStart, startPos
+	title.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			closePopup()
+			dragStart, startPos = input.Position, main.Position
+			drag = function(mouse)
+				local delta = mouse - dragStart
+				main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X,
+					startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+			end
+		end
+	end)
+
+	local MIN_W, MIN_H = 300, 320
+	local grip = make("TextButton", {AnchorPoint = Vector2.new(1, 1), Position = UDim2.fromScale(1, 1),
+		Size = UDim2.fromOffset(12, 12), Text = "◢", TextSize = 10, TextColor3 = DIM, ZIndex = 5}, main)
+	grip.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			closePopup()
+			local start, startSize = input.Position, main.Size
+			drag = function(mouse)
+				local delta = mouse - start
+				main.Size = UDim2.fromOffset(math.max(startSize.X.Offset + delta.X, MIN_W),
+					math.max(startSize.Y.Offset + delta.Y, MIN_H))
+			end
+		end
+	end)
+
+	local PICKER_SCALE = 0.85   -- picker size: 1 = the old size
+
+	local function openPicker(swatch, state, apply)
+		closePopup()
+		local h, s, v = state.color:ToHSV()
+		local at = swatch.AbsolutePosition - main.AbsolutePosition
+
+		popupSwatch = swatch
+		-- holder keeps the shadow and the picker together
+		popup = make("Frame", {Position = UDim2.fromOffset(at.X, at.Y + 14), Size = UDim2.fromOffset(178, 184),
+			BackgroundTransparency = 1, ZIndex = 10}, main)
+		local scale = make("UIScale", {Scale = 0.7}, popup)
+		TweenService:Create(scale, TweenInfo.new(0.15, Enum.EasingStyle.Quad), {Scale = PICKER_SCALE}):Play()
+
+		local function round(object)
+			make("UICorner", {CornerRadius = UDim.new(0, 4)}, object)
+		end
+		for spread = 1, 6 do   -- soft drop shadow
+			round(make("Frame", {Position = UDim2.fromOffset(3 - spread, 4 - spread),
+				Size = UDim2.new(1, spread * 2, 1, spread * 2), BackgroundColor3 = BLACK,
+				BackgroundTransparency = 0.86}, popup))
+		end
+		local panel = make("TextButton", {Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+			BackgroundTransparency = 0, ZIndex = 2}, popup)
+		outline(panel, Color3.fromRGB(62, 62, 62))
+		round(panel)
+
+		local function area(x, y, w, height, color)
+			local button = make("TextButton", {Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, height),
+				BackgroundColor3 = color, BackgroundTransparency = 0}, panel)
+			outline(button)
+			return button
+		end
+		local function layer(parent, color, rotation, from, to)
+			local frame = make("Frame", {Size = UDim2.fromScale(1, 1), BackgroundColor3 = color}, parent)
+			make("UIGradient", {Rotation = rotation, Transparency = NumberSequence.new(from, to)}, frame)
+		end
+
+		local square = area(4, 4, 150, 150, WHITE)
+		-- hue colour fades in from the left to the right
+		local hueLayer = make("Frame", {Size = UDim2.fromScale(1, 1)}, square)
+		make("UIGradient", {Transparency = NumberSequence.new(1, 0)}, hueLayer)
+		layer(square, BLACK, 90, 1, 0)
+
+		local hue = area(158, 4, 16, 150, WHITE)
+		local keys = {}
+		for i = 0, 6 do
+			table.insert(keys, ColorSequenceKeypoint.new(i / 6, Color3.fromHSV(1 - i / 6, 1, 1)))
+		end
+		make("UIGradient", {Rotation = 90, Color = ColorSequence.new(keys)}, hue)
+
+		local alphaBar = area(4, 158, 150, 10, state.color)
+		make("UIGradient", {Transparency = NumberSequence.new(0.9, 0)}, alphaBar)
+		local hex = make("TextLabel", {Position = UDim2.fromOffset(4, 170), Size = UDim2.fromOffset(150, 12),
+			TextXAlignment = Enum.TextXAlignment.Left}, panel)
+
+		local function marker(parent, size)
+			local frame = make("Frame", {Size = size, AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = WHITE,
+				ZIndex = 5}, parent)
+			outline(frame)
+			return frame
+		end
+		local svMark = marker(square, UDim2.fromOffset(4, 4))
+		local hueMark = marker(hue, UDim2.new(1, 2, 0, 2))
+		local alphaMark = marker(alphaBar, UDim2.new(0, 2, 1, 2))
+
+		local function glide(marker, position)   -- markers slide instead of jumping
+			TweenService:Create(marker, TweenInfo.new(0.08, Enum.EasingStyle.Sine), {Position = position}):Play()
+		end
+
+		local function refresh()
+			state.color = Color3.fromHSV(h, s, v)
+			hueLayer.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
+			alphaBar.BackgroundColor3 = state.color
+			glide(svMark, UDim2.fromScale(s, 1 - v))
+			glide(hueMark, UDim2.fromScale(0.5, 1 - h))
+			glide(alphaMark, UDim2.fromScale(state.alpha, 0.5))
+			hex.Text = string.format("#%s  %d%%", state.color:ToHex():upper(), math.floor(state.alpha * 100 + 0.5))
+			apply()
+		end
+
+		local function ratio(object, mouse)
+			return math.clamp((mouse.X - object.AbsolutePosition.X) / object.AbsoluteSize.X, 0, 1),
+				math.clamp((mouse.Y - object.AbsolutePosition.Y) / object.AbsoluteSize.Y, 0, 1)
+		end
+		draggable(square, function(mouse)
+			local x, y = ratio(square, mouse)
+			s, v = x, 1 - y
+			refresh()
+		end)
+		draggable(hue, function(mouse)
+			local _, y = ratio(hue, mouse)
+			h = 1 - y
+			refresh()
+		end)
+		draggable(alphaBar, function(mouse)
+			state.alpha = ratio(alphaBar, mouse)
+			refresh()
+		end)
+		refresh()
+	end
+
+	local function addRow(page)
+		return make("Frame", {Size = UDim2.new(1, 0, 0, 14), BackgroundTransparency = 1, LayoutOrder = nextOrder()}, page)
+	end
+
+	local function addLabel(parent, text)
+		return make("TextLabel", {Position = UDim2.fromOffset(15, 0), Size = UDim2.new(1, -15, 1, 0),
+			Text = text, TextXAlignment = Enum.TextXAlignment.Left}, parent)
+	end
+
+	local function addSwatch(row, default, callback)
+		local state = {color = default, alpha = 1}
+		local button = make("TextButton", {Position = UDim2.new(1, -13, 0, 0), Size = UDim2.fromOffset(13, 14), ZIndex = 2}, row)
+		local chip = make("Frame", {Position = UDim2.fromOffset(1, 5), Size = UDim2.fromOffset(11, 5),
+			BackgroundColor3 = WHITE}, button)
+		outline(chip)
+		local shade = make("UIGradient", {Rotation = 90}, chip)
+		local function apply()
+			local c = state.color
+			shade.Color = ColorSequence.new(c, Color3.new(c.R * 0.55, c.G * 0.55, c.B * 0.55))
+			callback(c, state.alpha)
+		end
+		button.MouseButton1Click:Connect(function()
+			if popupSwatch == button then closePopup() else openPicker(button, state, apply) end
+		end)
+		apply()
+	end
+
+	local function addCheckbox(page, text, callback)
+		local row = addRow(page)
+		local hit = make("TextButton", {Size = UDim2.fromScale(1, 1)}, row)
+		local box = make("Frame", {Position = UDim2.fromOffset(0, 3), Size = UDim2.fromOffset(8, 8),
+			BackgroundColor3 = BOX_OFF}, hit)
+		outline(box)
+		shade(box, 150)
+		addLabel(hit, text)
+		local value = false
+		local function set(new)
+			value = new and true or false
+			box.BackgroundColor3 = value and GREEN or BOX_OFF
+			callback(value)
+		end
+		hit.MouseButton1Click:Connect(function() set(not value) end)
+		return row, set, function() return value end
+	end
+
+	local function addSlider(page, text, min, max, default, callback)
+		local row = make("Frame", {Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1,
+			LayoutOrder = nextOrder()}, page)
+		addLabel(row, text).Size = UDim2.new(1, -15, 0, 12)
+
+		local track = make("TextButton", {Position = UDim2.fromOffset(15, 15), Size = UDim2.new(1, -30, 0, 5),
+			BackgroundTransparency = 0, BackgroundColor3 = BOX_OFF}, row)
+		outline(track)
+		shade(track, 180)
+		local fill = make("Frame", {BackgroundColor3 = GREEN}, track)
+		shade(fill, 140)
+		local number = make("TextLabel", {AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(30, 10),
+			Font = Enum.Font.SourceSansBold, TextColor3 = WHITE, TextStrokeTransparency = 0, ZIndex = 2}, track)
+
+		local function show(value)
+			local t = math.clamp((value - min) / (max - min), 0, 1)
+			fill.Size = UDim2.fromScale(t, 1)
+			number.Position = UDim2.new(t, 0, 1, 0)
+			number.Text = tostring(value)
+		end
+
+		local current = default
+		draggable(track, function(mouse)
+			local t = math.clamp((mouse.X - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
+			local value = math.floor(min + (max - min) * t + 0.5)
+			current = value
+			show(value)
+			callback(value)
+		end)
+		local function set(value)
+			current = math.clamp(value, min, max)
+			show(current)
+			callback(current)
+		end
+		show(default)
+		return row, set, function() return current end
+	end
+
+	-- dropdown: a box showing the current choice; clicking it opens a list under it (reuses the picker's popup slot)
+	local ITEM_H = 15
+	local ITEM_DIM = Color3.fromRGB(150, 150, 150)
+
+	local function openDropdown(box, options, current, onSelect)
+		closePopup()
+		local at = box.AbsolutePosition - main.AbsolutePosition
+		popupSwatch = box
+		popup = make("Frame", {Position = UDim2.fromOffset(at.X, at.Y + box.AbsoluteSize.Y + 1),
+			Size = UDim2.fromOffset(box.AbsoluteSize.X, #options * ITEM_H),
+			BackgroundColor3 = Color3.fromRGB(20, 20, 20), ZIndex = 10}, main)
+		outline(popup)
+		for i, name in ipairs(options) do
+			local picked = name == current
+			local item = make("TextButton", {Position = UDim2.fromOffset(0, (i - 1) * ITEM_H),
+				Size = UDim2.new(1, 0, 0, ITEM_H), Text = name, TextXAlignment = Enum.TextXAlignment.Left,
+				TextColor3 = picked and WHITE or ITEM_DIM, ZIndex = 11}, popup)
+			make("UIPadding", {PaddingLeft = UDim.new(0, 5)}, item)
+			item.MouseEnter:Connect(function() item.TextColor3 = WHITE end)
+			item.MouseLeave:Connect(function() item.TextColor3 = picked and WHITE or ITEM_DIM end)
+			item.MouseButton1Click:Connect(function()
+				closePopup()
+				onSelect(name)
+			end)
+		end
+	end
+
+	local function addDropdown(page, text, options, default, callback)
+		local row = make("Frame", {Size = UDim2.new(1, 0, 0, 31), BackgroundTransparency = 1,
+			LayoutOrder = nextOrder()}, page)
+		addLabel(row, text).Size = UDim2.new(1, -15, 0, 12)   -- label sits above the box
+
+		local box = make("TextButton", {Position = UDim2.fromOffset(15, 14), Size = UDim2.fromOffset(150, 16),
+			BackgroundTransparency = 0, BackgroundColor3 = Color3.fromRGB(28, 28, 28), Text = default,
+			TextXAlignment = Enum.TextXAlignment.Left}, row)
+		make("UIPadding", {PaddingLeft = UDim.new(0, 5)}, box)
+		outline(box)
+
+		-- small pixel arrow on the right of the box
+		for i, width in ipairs({5, 3, 1}) do
+			make("Frame", {Position = UDim2.fromOffset(155 + i - 1, 19 + i), Size = UDim2.fromOffset(width, 1),
+				BackgroundColor3 = DIM}, row)
+		end
+
+		box.MouseButton1Click:Connect(function()
+			if popupSwatch == box then
+				closePopup()
+			else
+				openDropdown(box, options, box.Text, function(name)
+					box.Text = name
+					callback(name)
+				end)
+			end
+		end)
+		callback(default)
+		local function set(name)
+			box.Text = name
+			callback(name)
+		end
+		return row, set, function() return box.Text end
+	end
+
+	---------------------------------------------------------------- input
+	local hideKey = options.hideKey or Enum.KeyCode.RightShift
+	local listening = nil   -- the keybind button waiting for a key
+
+	local connections = {
+		UIS.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.Keyboard then
+				if listening then
+					local finish = listening
+					listening = nil
+					finish(input.KeyCode)
+				elseif input.KeyCode == hideKey and not UIS:GetFocusedTextBox() then
+					closePopup()
+					main.Visible = not main.Visible
+				end
+			elseif input.UserInputType == Enum.UserInputType.MouseButton1 and popup then
+				local function over(object)
+					local p, a, size = input.Position, object.AbsolutePosition, object.AbsoluteSize
+					return p.X >= a.X and p.X <= a.X + size.X and p.Y >= a.Y and p.Y <= a.Y + size.Y
+				end
+				if not over(popup) and not over(popupSwatch) then closePopup() end
+			end
+		end),
+		UIS.InputChanged:Connect(function(input)
+			if drag and input.UserInputType == Enum.UserInputType.MouseMovement then drag(input.Position) end
+		end),
+		UIS.InputEnded:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 then drag = nil end
+		end),
+	}
+	gui.Destroying:Connect(function()
+		for _, connection in ipairs(connections) do connection:Disconnect() end
+	end)
+
+	---------------------------------------------------------------- public API
+	local Window = {}
+
+	function Window:OnUnload(callback) gui.Destroying:Connect(callback) end
+	function Window:Destroy() gui:Destroy() end
+
+	function Window:AddTab(name)
+		local page = addTab(name)
+		local Tab = {}
+
+		function Tab:AddLabel(text)
+			local label = addLabel(addRow(page), text)
+			label.Position, label.Size = UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1)
+			return {Set = function(_, new) label.Text = new end}
+		end
+
+		function Tab:AddCheckbox(o)
+			local row, set, get = addCheckbox(page, o.text, o.callback or noop)
+			if o.default then set(true) end
+			local control = {
+				Set = function(_, value) set(value) end,
+				Get = function() return get() end,
+			}
+			-- one swatch per checkbox
+			function control:AddColorPicker(c)
+				addSwatch(row, c.default or WHITE, c.callback or noop)
+				return self
+			end
+			return control
+		end
+
+		function Tab:AddSlider(o)
+			local _, set, get = addSlider(page, o.text, o.min, o.max, o.default or o.min, o.callback or noop)
+			return {Set = function(_, value) set(value) end, Get = function() return get() end}
+		end
+
+		function Tab:AddDropdown(o)
+			local _, set, get = addDropdown(page, o.text, o.options, o.default or o.options[1], o.callback or noop)
+			return {Set = function(_, value) set(value) end, Get = function() return get() end}
+		end
+
+		local function wideButton(text)
+			local button = make("TextButton", {Size = UDim2.fromOffset(150, 16), BackgroundTransparency = 0,
+				BackgroundColor3 = Color3.fromRGB(28, 28, 28), Text = text, LayoutOrder = nextOrder()}, page)
+			outline(button)
+			return button
+		end
+
+		function Tab:AddButton(o)
+			wideButton(o.text).MouseButton1Click:Connect(o.callback or noop)
+		end
+
+		-- lets the user rebind the key that shows and hides the menu
+		function Tab:AddHideKeybind()
+			local button = wideButton("HIDE KEY: " .. hideKey.Name)
+			button.MouseButton1Click:Connect(function()
+				button.Text = "PRESS ANY KEY..."
+				listening = function(key)
+					hideKey = key
+					button.Text = "HIDE KEY: " .. key.Name
+				end
+			end)
+		end
+
+		return Tab
+	end
+
+	return Window
+end
+
+return Library
