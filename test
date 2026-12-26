@@ -1,4 +1,4 @@
--- gamesense-style UI library
+-- UI library
 -- local Library = loadstring(readfile("ui_library.lua"))()
 
 local UIS = game:GetService("UserInputService")
@@ -14,10 +14,10 @@ function Library.new(options)
 
 	if _G.uiLibraryGui then _G.uiLibraryGui:Destroy() end
 	local gui = Instance.new("ScreenGui")
-	gui.Name = "UILibrary"
+	gui.Name = "\u{200B}"
 	gui.ResetOnSpawn = false
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	gui.Parent = (gethui and gethui()) or CoreGui
+	gui.Parent = CoreGui
 	_G.uiLibraryGui = gui
 
 	local BLACK, WHITE = Color3.new(0, 0, 0), Color3.new(1, 1, 1)
@@ -41,7 +41,7 @@ function Library.new(options)
 		make("UIStroke", {Color = color or BLACK, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, object)
 	end
 
-	-- gamesense-style shading: lighter at the top, darker at the bottom
+	-- shading: lighter at the top, darker at the bottom
 	local function shade(object, bottom)
 		make("UIGradient", {Rotation = 90, Color = ColorSequence.new(WHITE, Color3.fromRGB(bottom, bottom, bottom))}, object)
 	end
