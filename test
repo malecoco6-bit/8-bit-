@@ -112,7 +112,7 @@ function Library.new(options)
 
 	local MIN_W, MIN_H = 300, 320
 	local grip = make("TextButton", {AnchorPoint = Vector2.new(1, 1), Position = UDim2.fromScale(1, 1),
-		Size = UDim2.fromOffset(12, 12), Text = "◢", TextSize = 10, TextColor3 = DIM, ZIndex = 5}, main)
+		Size = UDim2.fromOffset(12, 12), ZIndex = 5}, main)
 	grip.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
 			closePopup()
