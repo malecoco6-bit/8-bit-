@@ -272,7 +272,7 @@ function Library.new(options)
 		return row, set, function() return value end
 	end
 
-	local function addSlider(page, text, min, max, default, callback)
+	local function addSlider(page, text, min, max, default, callback, step)
 		local row = make("Frame", {Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1,
 			LayoutOrder = nextOrder()}, page)
 		addLabel(row, text).Size = UDim2.new(1, -15, 0, 12)
@@ -286,23 +286,34 @@ function Library.new(options)
 		local number = make("TextLabel", {AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(30, 10),
 			Font = Enum.Font.SourceSansBold, TextColor3 = WHITE, TextStrokeTransparency = 0, ZIndex = 2}, track)
 
+		step = step or 1
+		assert(step > 0, "slider step must be above 0")
+
+		-- nearest step counted from min, kept inside the range
+		local function snap(value)
+			local snapped = min + math.floor((value - min) / step + 0.5) * step
+			snapped = math.floor(snapped * 1e6 + 0.5) / 1e6   -- trim float noise
+			return math.clamp(snapped, min, max)
+		end
+		default = snap(default)
+
 		local function show(value)
 			local t = math.clamp((value - min) / (max - min), 0, 1)
 			fill.Size = UDim2.fromScale(t, 1)
 			number.Position = UDim2.new(t, 0, 1, 0)
-			number.Text = tostring(value)
+			number.Text = string.format("%.10g", value)
 		end
 
 		local current = default
 		draggable(track, function(mouse)
 			local t = math.clamp((mouse.X - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
-			local value = math.floor(min + (max - min) * t + 0.5)
+			local value = snap(min + (max - min) * t)
 			current = value
 			show(value)
 			callback(value)
 		end)
 		local function set(value)
-			current = math.clamp(value, min, max)
+			current = snap(value)
 			show(current)
 			callback(current)
 		end
@@ -438,7 +449,7 @@ function Library.new(options)
 		end
 
 		function Tab:AddSlider(o)
-			local _, set, get = addSlider(page, o.text, o.min, o.max, o.default or o.min, o.callback or noop)
+			local _, set, get = addSlider(page, o.text, o.min, o.max, o.default or o.min, o.callback or noop, o.step)
 			return {Set = function(_, value) set(value) end, Get = function() return get() end}
 		end
 
