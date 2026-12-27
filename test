@@ -252,6 +252,13 @@ function Library.new(options)
 			if popupSwatch == button then closePopup() else openPicker(button, state, apply) end
 		end)
 		apply()
+
+		local function set(color, alpha)
+			closePopup()
+			state.color, state.alpha = color, alpha or 1
+			apply()
+		end
+		return set, function() return state.color, state.alpha end
 	end
 
 	local function addCheckbox(page, text, callback)
@@ -385,16 +392,11 @@ function Library.new(options)
 
 	---------------------------------------------------------------- input
 	local hideKey = options.hideKey or Enum.KeyCode.RightShift
-	local listening = nil   -- the keybind button waiting for a key
 
 	local connections = {
 		UIS.InputBegan:Connect(function(input)
 			if input.UserInputType == Enum.UserInputType.Keyboard then
-				if listening then
-					local finish = listening
-					listening = nil
-					finish(input.KeyCode)
-				elseif input.KeyCode == hideKey and not UIS:GetFocusedTextBox() then
+				if input.KeyCode == hideKey and not UIS:GetFocusedTextBox() then
 					closePopup()
 					main.Visible = not main.Visible
 				end
@@ -420,6 +422,49 @@ function Library.new(options)
 	---------------------------------------------------------------- public API
 	local Window = {}
 
+	---------------------------------------------------------------- config
+	local HttpService = game:GetService("HttpService")
+	local CONFIG_FILE = options.configFile or ((options.title or "menu") .. "_config.json")
+	local registry = {}   -- "Tab/Label" -> {kind, get, set}
+
+	local function register(kind, key, get, set)
+		registry[key] = {kind = kind, get = get, set = set}
+	end
+
+	local function registerColor(key, set, get)
+		register("color", key .. " (color)", function()
+			local color, alpha = get()
+			return {color:ToHex(), alpha}
+		end, function(saved)
+			set(Color3.fromHex(saved[1]), saved[2])
+		end)
+	end
+
+	function Window:SaveConfig()
+		if not writefile then warn("[config] your executor has no writefile") return false end
+		local data = {}
+		for key, entry in pairs(registry) do data[key] = entry.get() end
+		local ok, err = pcall(function() writefile(CONFIG_FILE, HttpService:JSONEncode(data)) end)
+		if not ok then warn("[config]", err) end
+		return ok
+	end
+
+	function Window:LoadConfig()
+		if not (readfile and isfile and isfile(CONFIG_FILE)) then warn("[config] nothing saved yet") return false end
+		local ok, data = pcall(function() return HttpService:JSONDecode(readfile(CONFIG_FILE)) end)
+		if not ok or type(data) ~= "table" then warn("[config] file is damaged") return false end
+		-- checkboxes go last, so they switch on with the right values
+		for _, kind in ipairs({"slider", "dropdown", "color", "checkbox"}) do
+			for key, entry in pairs(registry) do
+				if entry.kind == kind and data[key] ~= nil then
+					local done, err = pcall(entry.set, data[key])
+					if not done then warn("[config]", key, err) end
+				end
+			end
+		end
+		return true
+	end
+
 	function Window:OnUnload(callback) gui.Destroying:Connect(callback) end
 	function Window:Destroy() gui:Destroy() end
 
@@ -435,6 +480,8 @@ function Library.new(options)
 
 		function Tab:AddCheckbox(o)
 			local row, set, get = addCheckbox(page, o.text, o.callback or noop)
+			local key = name .. "/" .. o.text
+			register("checkbox", key, get, set)
 			if o.default then set(true) end
 			local control = {
 				Set = function(_, value) set(value) end,
@@ -442,7 +489,7 @@ function Library.new(options)
 			}
 			-- one swatch per checkbox
 			function control:AddColorPicker(c)
-				addSwatch(row, c.default or WHITE, c.callback or noop)
+				registerColor(key, addSwatch(row, c.default or WHITE, c.callback or noop))
 				return self
 			end
 			return control
@@ -450,12 +497,20 @@ function Library.new(options)
 
 		function Tab:AddSlider(o)
 			local _, set, get = addSlider(page, o.text, o.min, o.max, o.default or o.min, o.callback or noop, o.step)
+			register("slider", name .. "/" .. o.text, get, set)
 			return {Set = function(_, value) set(value) end, Get = function() return get() end}
 		end
 
 		function Tab:AddDropdown(o)
-			local _, set, get = addDropdown(page, o.text, o.options, o.default or o.options[1], o.callback or noop)
-			return {Set = function(_, value) set(value) end, Get = function() return get() end}
+			local row, set, get = addDropdown(page, o.text, o.options, o.default or o.options[1], o.callback or noop)
+			local key = name .. "/" .. o.text
+			register("dropdown", key, get, set)
+			local control = {Set = function(_, value) set(value) end, Get = function() return get() end}
+			function control:AddColorPicker(c)
+				registerColor(key, addSwatch(row, (c and c.default) or WHITE, (c and c.callback) or noop))
+				return self
+			end
+			return control
 		end
 
 		local function wideButton(text)
@@ -469,17 +524,22 @@ function Library.new(options)
 			wideButton(o.text).MouseButton1Click:Connect(o.callback or noop)
 		end
 
-		-- lets the user rebind the key that shows and hides the menu
-		function Tab:AddHideKeybind()
-			local button = wideButton("HIDE KEY: " .. hideKey.Name)
-			button.MouseButton1Click:Connect(function()
-				button.Text = "PRESS ANY KEY..."
-				listening = function(key)
-					hideKey = key
-					button.Text = "HIDE KEY: " .. key.Name
-				end
-			end)
+		-- Save and Load buttons for every control in the menu
+		function Tab:AddConfig()
+			local function flash(button, text, message)
+				button.Text = message
+				task.delay(1, function() button.Text = text end)
+			end
+			for _, entry in ipairs({{"Save config", "SaveConfig", "SAVED"}, {"Load config", "LoadConfig", "LOADED"}}) do
+				local button = wideButton(entry[1])
+				button.MouseButton1Click:Connect(function()
+					flash(button, entry[1], Window[entry[2]](Window) and entry[3] or "FAILED (see console)")
+				end)
+			end
 		end
+
+		-- the hide key button is gone; scripts that still call this get the config buttons
+		Tab.AddHideKeybind = Tab.AddConfig
 
 		return Tab
 	end
