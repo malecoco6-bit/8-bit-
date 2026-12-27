@@ -70,9 +70,17 @@ function Library.new(options)
 	end
 
 	local function addTab(name)
-		local page = make("Frame", {Position = UDim2.fromOffset(9, 44), Size = UDim2.new(1, -18, 1, -50),
-			BackgroundTransparency = 1, Visible = #pages == 0}, main)
+		-- scrolls, so a tab with many controls doesn't spill out of the window
+		local page = make("ScrollingFrame", {Position = UDim2.fromOffset(9, 44), Size = UDim2.new(1, -18, 1, -58),
+			BackgroundTransparency = 1, Visible = #pages == 0, CanvasSize = UDim2.new(),
+			AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y,
+			ScrollBarThickness = 2, ScrollBarImageColor3 = DIM}, main)
 		make("UIListLayout", {Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder}, page)
+		-- keeps outlines and color boxes clear of the edges and the scrollbar
+		make("UIPadding", {PaddingLeft = UDim.new(0, 1), PaddingRight = UDim.new(0, 5),
+			PaddingTop = UDim.new(0, 1), PaddingBottom = UDim.new(0, 2)}, page)
+		page:GetPropertyChangedSignal("CanvasPosition"):Connect(closePopup)
+
 		local button = make("TextButton", {Size = UDim2.fromOffset(0, 16), AutomaticSize = Enum.AutomaticSize.X, Text = name,
 			TextColor3 = #pages == 0 and TEXT or DIM, LayoutOrder = nextOrder()}, tabBar)
 		table.insert(pages, {page = page, button = button})
