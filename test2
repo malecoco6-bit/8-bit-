@@ -15,7 +15,7 @@ function Library.new(config)
 
     -- every visible string can be changed: Library.new({ Text = { Hide = "Close" } })
     local T = { Search = "Search...", MenuKey = "Menu key", Hide = "Hide", Color = "Color",
-        Bind = "Bind", Mode = "Mode", Value = "Value", None = "None" }
+        Bind = "Bind", Mode = "Mode", Value = "Value", None = "None", On = "On", Off = "Off" }
     for k, v in pairs(config.Text or {}) do T[k] = v end
     local textSize, maxScale = config.TextSize or 17, config.Scale or 0.8
 
@@ -221,6 +221,7 @@ function Library.new(config)
         tween(m.row, { BackgroundColor3 = m.on and (m.color or LIT) or DARK,
             BackgroundTransparency = m.on and 0.3 or (m.hover and 0.4 or 0.65) })
         m.bindButton.Text = T.Bind .. ": " .. (binding == m and "..." or (m.key and m.key.Name or T.None))
+            .. " [" .. (m.on and T.On or T.Off) .. "]"
         m.keyBox.Text = binding == m and "[...]" or "[" .. (m.key and m.key.Name or "-") .. "]"
         m.modeButton.Text = T.Mode .. ": " .. m.mode
     end
