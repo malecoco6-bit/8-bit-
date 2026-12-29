@@ -1,0 +1,517 @@
+-- Grey click GUI library for Roblox executors. See README.md.
+local Library = {}
+
+function Library.new(config)
+    config = config or {}
+    local Players = game:GetService("Players")
+    local UIS = game:GetService("UserInputService")
+    local Http = game:GetService("HttpService")
+
+    local env = (getgenv and getgenv()) or _G
+    if env.CortexCleanup then env.CortexCleanup(); env.CortexCleanup = nil end
+    if env.MenuCleanup then env.MenuCleanup() end
+
+    local Menu = { Modules = {} }
+
+    -- every visible string can be changed: Library.new({ Text = { Hide = "Close" } })
+    local T = { Search = "Search...", MenuKey = "Menu key", Hide = "Hide", Color = "Color",
+        Bind = "Bind", Mode = "Mode", Value = "Value", None = "None" }
+    for k, v in pairs(config.Text or {}) do T[k] = v end
+    local textSize, maxScale = config.TextSize or 17, config.Scale or 0.8
+
+    local rgb = Color3.fromRGB
+    local PURPLE = config.Accent or rgb(160, 160, 160)
+    local LIT, DARK = config.Accent or rgb(150, 150, 150), config.Background or rgb(40, 40, 40)
+    local WHITE = config.TextColor or rgb(245, 245, 245)
+
+    local font = Font.fromEnum(Enum.Font.Arcade)
+    local FONT_URL = config.FontUrl or "https://raw.githubusercontent.com/adrienverge/copr-some-nice-fonts/master/Verdana.ttf"
+    local FONT_FILE = config.FontFile or "Verdana.ttf"
+    local ok, err = pcall(function()
+        local asset = getcustomasset or getsynasset
+        if not isfile(FONT_FILE) then
+            writefile(FONT_FILE, game:HttpGet(FONT_URL)) -- downloaded once, then reused
+        end
+        local family = FONT_FILE .. ".json"
+        writefile(family, Http:JSONEncode({ name = "MenuFont",
+            faces = {{ name = "Regular", weight = 400, style = "normal", assetId = asset(FONT_FILE) }} }))
+        font = Font.new(asset(family))
+    end)
+    if not ok then warn("[Menu] fallback font: " .. tostring(err)) end
+
+    local TweenService = game:GetService("TweenService")
+    local function tween(object, goal, time)
+        TweenService:Create(object, TweenInfo.new(time or 0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), goal):Play()
+    end
+
+    local function make(class, props, parent)
+        local o = Instance.new(class)
+        for k, v in pairs(props) do o[k] = v end
+        if o:IsA("GuiObject") then o.BorderSizePixel = 0 end
+        o.Parent = parent
+        return o
+    end
+
+    local function text(class, str, props, parent)
+        props.Text, props.FontFace = str, font
+        props.TextSize = props.TextSize or textSize
+        props.TextColor3 = WHITE
+        props.TextStrokeTransparency = 0.6
+        if class ~= "TextLabel" then
+            if class == "TextButton" then props.AutoButtonColor = false end
+        end
+        return make(class, props, parent)
+    end
+
+    local connections = {}
+    local function connect(signal, fn) table.insert(connections, signal:Connect(fn)) end
+
+    local gui = make("ScreenGui", { Name = "ClickGui", ResetOnSpawn = false, IgnoreGuiInset = true,
+        DisplayOrder = 999, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
+    gui.Parent = Players.LocalPlayer:WaitForChild("PlayerGui")
+
+    local root = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = rgb(0, 0, 0),
+        BackgroundTransparency = 0.65 }, gui)
+
+    -- falling snow: three depth layers (far = small, faint, slow) with shifting wind
+    local snow, flakes = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
+        ZIndex = 0, ClipsDescendants = true }, root), {}
+
+    -- a dot character draws a round flake without any UICorner
+    local function circle(size, alpha, parent)
+        return make("TextLabel", { AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(size * 3, size * 3),
+            BackgroundTransparency = 1, Text = "•", Font = Enum.Font.GothamBold, TextSize = size * 3,
+            TextColor3 = Color3.new(1, 1, 1), TextTransparency = alpha }, parent)
+    end
+
+    -- count, smallest, largest, transparency, fall speed (pixels per second)
+    for _, layer in ipairs(config.Snow == false and {} or { { 130, 1, 2, 0.55, 30 }, { 70, 2, 4, 0.35, 55 }, { 25, 4, 6, 0.2, 90 } }) do
+        for _ = 1, layer[1] do
+            local size = math.random(layer[2], layer[3])
+            -- a faint halo around a smaller core gives each flake a soft edge
+            local dot = circle(size + 3, 0.88, snow)
+            local core = circle(size, layer[4], dot)
+            core.Position = UDim2.fromScale(0.5, 0.5)
+            table.insert(flakes, { dot = dot, x = math.random(), y = math.random(),
+                speed = layer[5] * (0.75 + math.random() * 0.5), sway = 6 + math.random() * 18,
+                rate = 0.4 + math.random() * 1.2, phase = math.random() * 6.28 })
+        end
+    end
+
+    connect(game:GetService("RunService").RenderStepped, function(dt)
+        if not root.Visible then return end
+        local t, area = os.clock(), snow.AbsoluteSize
+        if area.X < 1 or area.Y < 1 then return end
+        local wind = math.noise(t * 0.08, 0.5) * 70
+        for _, f in ipairs(flakes) do
+            f.y = f.y + f.speed * dt / area.Y
+            -- nearer (faster) flakes are pushed further by the wind
+            f.x = (f.x + wind * (f.speed / 60) * dt / area.X) % 1
+            if f.y > 1.02 then f.y, f.x = -0.02, math.random() end
+            f.dot.Position = UDim2.new(f.x, math.sin(t * f.rate + f.phase) * f.sway, f.y, 0)
+        end
+    end)
+
+    local board = make("Frame", { AnchorPoint = Vector2.new(0.5, 0), Size = UDim2.fromOffset(200, 990),
+        BackgroundTransparency = 1 }, root)
+    local scale = make("UIScale", {}, board)
+    local camera = workspace.CurrentCamera
+    local function rescale()
+        local v = camera.ViewportSize
+        scale.Scale = math.min(maxScale, v.X / (board.Size.X.Offset + 18))
+        board.Position = UDim2.new(0.5, 0, 0, 58)
+    end
+    rescale()
+    connect(camera:GetPropertyChangedSignal("ViewportSize"), rescale)
+
+    local dragging, sliding, binding
+    local panels, topZ = {}, 1
+
+    -- key that opens / closes the menu (remembered between runs)
+    local menuKey, menuKeyButton = config.MenuKey or Enum.KeyCode.RightShift, nil
+    pcall(function() menuKey = Enum.KeyCode[readfile("menu_key.txt")] end)
+    local function showMenuKey()
+        menuKeyButton.Text = T.MenuKey .. ": " .. (binding == "menu" and "..." or menuKey.Name)
+    end
+    local query = ""
+
+    local function isPress(i)
+        return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch
+    end
+
+    local function slider(parent, props, initial, onChange)
+        props.Text, props.AutoButtonColor = "", false
+        props.BackgroundColor3 = DARK
+        props.BackgroundTransparency = 0.5
+        local bar = make("TextButton", props, parent)
+        local fill = make("Frame", { Size = UDim2.fromScale(initial, 1), BackgroundColor3 = PURPLE, BackgroundTransparency = 0.4 }, bar)
+        local label = text("TextLabel", "", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 2 }, bar)
+        local function set(p)
+            fill.Size = UDim2.fromScale(p, 1)
+            label.Text = onChange(p)
+        end
+        set(initial)
+        bar.InputBegan:Connect(function(i)
+            if isPress(i) then
+                sliding = function(x) set(math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)) end
+                sliding(i.Position.X)
+            end
+        end)
+        return set
+    end
+
+    -- color picker box (one popup shared by every module)
+    local picker = make("TextButton", { Size = UDim2.fromOffset(188, 162), BackgroundColor3 = DARK,
+        BackgroundTransparency = 0.1, Text = "", AutoButtonColor = false, Visible = false, ZIndex = 50 }, root)
+    local square = make("TextButton", { Position = UDim2.fromOffset(6, 6), Size = UDim2.fromOffset(150, 150),
+        Text = "", AutoButtonColor = false }, picker)
+    local function shade(color, rotation, from, to)
+        local f = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = color }, square)
+        make("UIGradient", { Rotation = rotation, Transparency = NumberSequence.new(from, to) }, f)
+    end
+    shade(Color3.new(1, 1, 1), 0, 0, 1) -- white on the left
+    shade(Color3.new(0, 0, 0), 90, 1, 0) -- black at the bottom
+    local cursor = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(6, 6),
+        BackgroundColor3 = Color3.new(1, 1, 1), ZIndex = 3 }, square)
+    local hueBar = make("TextButton", { Position = UDim2.fromOffset(164, 6), Size = UDim2.fromOffset(18, 150),
+        BackgroundColor3 = Color3.new(1, 1, 1), Text = "", AutoButtonColor = false }, picker)
+    local stops = {}
+    for i = 0, 6 do stops[i + 1] = ColorSequenceKeypoint.new(i / 6, Color3.fromHSV(i / 6, 1, 1)) end
+    make("UIGradient", { Rotation = 90, Color = ColorSequence.new(stops) }, hueBar)
+    local hueMark = make("Frame", { AnchorPoint = Vector2.new(0, 0.5), Size = UDim2.new(1, 0, 0, 3),
+        BackgroundColor3 = Color3.new(1, 1, 1) }, hueBar)
+
+    local pickTarget, pickChanged
+    local h, sat, val = 0, 0, 1
+    local function showPicked()
+        square.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
+        cursor.Position = UDim2.fromScale(sat, 1 - val)
+        hueMark.Position = UDim2.fromScale(0, h)
+    end
+    local function along(position, object, axis)
+        return math.clamp((position - object.AbsolutePosition[axis]) / object.AbsoluteSize[axis], 0, 1)
+    end
+    local function drag(button, onDrag)
+        button.InputBegan:Connect(function(i)
+            if isPress(i) then
+                sliding = function(x, y)
+                    onDrag(x, y)
+                    showPicked()
+                    if pickChanged then pickChanged(Color3.fromHSV(h, sat, val)) end
+                end
+                sliding(i.Position.X, i.Position.Y)
+            end
+        end)
+    end
+    drag(square, function(x, y) sat, val = along(x, square, "X"), 1 - along(y, square, "Y") end)
+    drag(hueBar, function(_, y) h = along(y, hueBar, "Y") end)
+
+    local function openPicker(swatch, color, changed)
+        if picker.Visible and pickTarget == swatch then picker.Visible = false return end
+        pickTarget, pickChanged = swatch, changed
+        h, sat, val = color:ToHSV()
+        showPicked()
+        local at, area = swatch.AbsolutePosition - root.AbsolutePosition, root.AbsoluteSize
+        picker.Position = UDim2.fromOffset(math.clamp(at.X - 100, 0, math.max(0, area.X - 188)),
+            math.clamp(at.Y + swatch.AbsoluteSize.Y + 4, 0, math.max(0, area.Y - 162)))
+        picker.Visible = true
+    end
+
+    local function refresh(m)
+        tween(m.row, { BackgroundColor3 = m.on and (m.color or LIT) or DARK,
+            BackgroundTransparency = m.on and 0.3 or (m.hover and 0.4 or 0.65) })
+        m.bindButton.Text = T.Bind .. ": " .. (binding == m and "..." or (m.key and m.key.Name or T.None))
+        m.keyBox.Text = binding == m and "[...]" or "[" .. (m.key and m.key.Name or "-") .. "]"
+        m.modeButton.Text = T.Mode .. ": " .. m.mode
+    end
+
+    local function setState(m, state)
+        if m.on == state then return end
+        m.on = state
+        refresh(m)
+        if m.callback then task.spawn(m.callback, state, m.value, m.color) end
+    end
+    local function addModule(p, options, order)
+        local name = options.Name
+        local m = { name = name, on = false, mode = "Toggle", value = 50, callback = options.Callback, color = options.Color }
+        table.insert(Menu.Modules, m)
+        m.holder = make("Frame", { Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1,
+            LayoutOrder = order, ClipsDescendants = true }, p.body)
+        m.row = text("TextButton", "  " .. name, { Position = UDim2.fromOffset(2, 1), Size = UDim2.new(1, -4, 0, 26),
+            BackgroundColor3 = DARK, BackgroundTransparency = 0.6, TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd }, m.holder)
+        local arrow = text("TextButton", "v", { Position = UDim2.new(1, -28, 0, 1), Size = UDim2.fromOffset(26, 26),
+            BackgroundTransparency = 1 }, m.holder)
+
+        -- key box on the row: click it, then press a key (Backspace clears)
+        make("UIPadding", { PaddingRight = UDim.new(0, 72) }, m.row)
+        m.keyBox = text("TextButton", "", { Position = UDim2.new(1, -72, 0, 1), Size = UDim2.fromOffset(44, 26),
+            BackgroundTransparency = 1, TextSize = 13, TextTruncate = Enum.TextTruncate.AtEnd }, m.holder)
+
+        local function option(y)
+            return text("TextButton", "", { Position = UDim2.fromOffset(8, y), Size = UDim2.new(1, -16, 0, 24),
+                BackgroundColor3 = DARK, BackgroundTransparency = 0.5, TextSize = 15 }, m.holder)
+        end
+        m.bindButton, m.modeButton = option(30), option(56)
+        m.setSlider = slider(m.holder, { Position = UDim2.fromOffset(8, 82), Size = UDim2.new(1, -16, 0, 24) }, 0.5,
+            function(v)
+                m.value = math.floor(v * 100 + 0.5)
+                if m.callback and m.on then task.spawn(m.callback, true, m.value, m.color) end
+                return T.Value .. ": " .. m.value
+            end)
+        local colorRow = option(110)
+        colorRow.Text = T.Color
+        local swatch = make("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -6, 0.5, 0),
+            Size = UDim2.fromOffset(30, 14), BackgroundColor3 = m.color or LIT }, colorRow)
+        colorRow.MouseButton1Click:Connect(function()
+            openPicker(swatch, m.color or LIT, function(color)
+                m.color, swatch.BackgroundColor3 = color, color
+                refresh(m)
+                if m.callback and m.on then task.spawn(m.callback, true, m.value, color) end
+            end)
+        end)
+        refresh(m)
+        m.row.MouseEnter:Connect(function() m.hover = true; refresh(m) end)
+        m.row.MouseLeave:Connect(function() m.hover = false; refresh(m) end)
+
+        local function expand()
+            m.open = not m.open
+            picker.Visible = false
+            tween(arrow, { Rotation = m.open and 180 or 0 })
+            tween(m.holder, { Size = UDim2.new(1, 0, 0, m.open and 138 or 28) })
+            p.update()
+        end
+        arrow.MouseButton1Click:Connect(expand)
+        m.row.MouseButton2Click:Connect(expand)
+        m.row.MouseButton1Click:Connect(function()
+            if m.mode ~= "Always" then setState(m, not m.on) end -- Always stays on
+        end)
+        local function startBind()
+            local old = binding
+            binding = m
+            if old == "menu" then showMenuKey() elseif old then refresh(old) end
+            refresh(m)
+        end
+        m.bindButton.MouseButton1Click:Connect(startBind)
+        m.keyBox.MouseButton1Click:Connect(startBind)
+        -- middle click a module to bind it without opening its settings
+        m.row.InputBegan:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton3 then
+                local old = binding
+                binding = m
+                if old == "menu" then showMenuKey() elseif old then refresh(old) end
+                refresh(m)
+                if not m.open then expand() end
+            end
+        end)
+        m.modeButton.MouseButton1Click:Connect(function()
+            -- Toggle -> Hold -> Always -> Toggle
+            local nextMode = { Toggle = "Hold", Hold = "Always", Always = "Toggle" }
+            m.mode = nextMode[m.mode]
+            setState(m, m.mode == "Always")
+            refresh(m)
+        end)
+        table.insert(p.modules, m)
+
+        local control = {}
+        function control:Set(state) setState(m, state) end
+        function control:Get() return m.on end
+        function control:SetText(new)
+            m.name, m.row.Text = new, "  " .. new
+        end
+        if options.Default then setState(m, true) end
+        return control
+    end
+
+    function Menu:AddTab(title)
+        local column = #panels
+        local p = { modules = {}, open = true }
+        table.insert(panels, p)
+        local frame = make("Frame", { Position = UDim2.fromOffset(column * 210, 0), BackgroundColor3 = DARK,
+            BackgroundTransparency = 0.6 }, board)
+        local header = make("TextButton", { Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = DARK,
+            BackgroundTransparency = 0.25, Text = "", AutoButtonColor = false }, frame)
+        local titleLabel = text("TextLabel", title, { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
+            TextSize = 18 }, header)
+
+        local top = 28
+
+        p.body = make("ScrollingFrame", { Position = UDim2.fromOffset(0, top), BackgroundTransparency = 1,
+            CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 3,
+            ScrollBarImageColor3 = PURPLE }, frame)
+        make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, p.body)
+
+        function p.update()
+            local height = 0
+            for _, m in ipairs(p.modules) do
+                m.holder.Visible = m.name:lower():find(query, 1, true) ~= nil
+                if m.holder.Visible then height = height + (m.open and 138 or 28) end
+            end
+            height = p.open and math.min(height, 990 - top) or 0
+            tween(p.body, { Size = UDim2.new(1, 0, 0, height) })
+            tween(frame, { Size = UDim2.fromOffset(200, top + height + 4) })
+        end
+
+        p.update()
+
+        header.InputBegan:Connect(function(input)
+            if isPress(input) then
+                topZ = topZ + 1
+                frame.ZIndex = topZ
+                picker.Visible = false
+                dragging = { frame = frame, start = input.Position, pos = frame.Position }
+            end
+        end)
+        header.MouseButton2Click:Connect(function() p.open = not p.open; p.update() end)
+
+        board.Size = UDim2.fromOffset((column + 1) * 210 - 10, 990)
+        rescale()
+
+        local tab = {}
+        function tab:SetTitle(new) titleLabel.Text = new end
+        function tab:AddToggle(options)
+            local control = addModule(p, options, #p.modules + 1)
+            p.update()
+            return control
+        end
+        return tab
+    end
+
+    -- search box in the bottom bar
+    local search = text("TextBox", "", { AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(0.5, -118, 1, -12),
+        Size = UDim2.fromOffset(160, 30), BackgroundColor3 = DARK, BackgroundTransparency = 0.4, TextSize = 15,
+        PlaceholderText = T.Search, ClearTextOnFocus = false }, root)
+    search:GetPropertyChangedSignal("Text"):Connect(function()
+        query = search.Text:lower()
+        for _, p in ipairs(panels) do p.update() end
+    end)
+
+    -- the game locks and hides the mouse every frame, so free it while the menu is open
+    local RunService = game:GetService("RunService")
+    make("TextButton", { Modal = true, Text = "", BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 0) }, root)
+    local function freeMouse()
+        UIS.MouseBehavior = Enum.MouseBehavior.Default
+        UIS.MouseIconEnabled = true
+    end
+    local freeing = false
+    local function setMouse(free)
+        if free == freeing then return end
+        freeing = free
+        if free then
+            RunService:BindToRenderStep("MenuFreeMouse", Enum.RenderPriority.Last.Value + 100, freeMouse)
+        else
+            RunService:UnbindFromRenderStep("MenuFreeMouse")
+            -- back to first person: lock the cursor to the middle and hide it
+            UIS.MouseBehavior = Enum.MouseBehavior.LockCenter
+            UIS.MouseIconEnabled = false
+        end
+    end
+
+    -- slide in and out
+    local shown = true
+    local function setOpen(state)
+        shown = state
+        picker.Visible = false
+        setMouse(state)
+        if state then
+            root.Visible = true
+            board.Position = UDim2.new(0.5, 0, 0, 20)
+            tween(board, { Position = UDim2.new(0.5, 0, 0, 58) }, 0.35)
+            tween(root, { BackgroundTransparency = 0.65 }, 0.35)
+        else
+            tween(board, { Position = UDim2.new(0.5, 0, 0, -1100) }, 0.3)
+            tween(root, { BackgroundTransparency = 1 }, 0.3)
+            task.delay(0.2, function() if not shown then root.Visible = false end end)
+        end
+    end
+    setOpen(true)
+
+    menuKeyButton = text("TextButton", "", { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -12),
+        Size = UDim2.fromOffset(220, 30), BackgroundColor3 = DARK, BackgroundTransparency = 0.4, TextSize = 15 }, root)
+    showMenuKey()
+    menuKeyButton.MouseButton1Click:Connect(function()
+        local old = binding
+        binding = "menu"
+        if old and old ~= "menu" then refresh(old) end
+        showMenuKey()
+    end)
+
+    local hideButton = text("TextButton", T.Hide, { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0.5, 118, 1, -12),
+        Size = UDim2.fromOffset(70, 30), BackgroundColor3 = DARK, BackgroundTransparency = 0.4, TextSize = 15 }, root)
+    hideButton.MouseButton1Click:Connect(function() setOpen(false) end)
+
+
+    connect(UIS.InputChanged, function(i)
+        if i.UserInputType ~= Enum.UserInputType.MouseMovement and i.UserInputType ~= Enum.UserInputType.Touch then return end
+        if sliding then
+            sliding(i.Position.X, i.Position.Y)
+        elseif dragging then
+            local d, p = i.Position - dragging.start, dragging.pos
+            dragging.frame.Position = UDim2.fromOffset(p.X.Offset + d.X / scale.Scale, p.Y.Offset + d.Y / scale.Scale)
+        end
+    end)
+    local function onKey(key)
+        if binding == "menu" then
+            binding = nil
+            if key ~= Enum.KeyCode.Backspace and key ~= Enum.KeyCode.Escape then
+                menuKey = key
+                pcall(function() writefile("menu_key.txt", key.Name) end)
+            end
+            showMenuKey()
+        elseif binding then
+            local m = binding
+            binding = nil
+            if key == Enum.KeyCode.Backspace then m.key = nil
+            elseif key ~= menuKey then m.key = key end
+            refresh(m)
+        elseif key == menuKey then
+            setOpen(not shown)
+        else
+            for _, m in pairs(Menu.Modules) do
+                if m.key == key and m.mode ~= "Always" then
+                    setState(m, m.mode == "Hold" or not m.on)
+                end
+            end
+        end
+    end
+
+    -- read the keyboard every frame: this game can swallow key press events
+    local wasDown = {}
+    connect(game:GetService("RunService").RenderStepped, function()
+        local isDown = {}
+        for _, input in ipairs(UIS:GetKeysPressed()) do
+            isDown[input.KeyCode] = true
+        end
+        local box = UIS:GetFocusedTextBox()
+        if not (box and box:IsDescendantOf(gui)) then -- don't react while typing in Search
+            for key in pairs(isDown) do
+                if key ~= Enum.KeyCode.Unknown and not wasDown[key] then onKey(key) end
+            end
+        end
+        for _, m in pairs(Menu.Modules) do
+            if m.mode == "Hold" and m.key and wasDown[m.key] and not isDown[m.key] then setState(m, false) end
+        end
+        wasDown = isDown
+    end)
+
+    connect(UIS.InputEnded, function(i)
+        if isPress(i) then
+            dragging, sliding = nil, nil
+        end
+    end)
+
+    function env.MenuCleanup()
+        env.MenuCleanup = nil
+        setMouse(false)
+        for _, c in ipairs(connections) do c:Disconnect() end
+        gui:Destroy()
+    end
+
+    function Menu:Destroy()
+        if env.MenuCleanup then env.MenuCleanup() end
+    end
+
+    return Menu
+end
+
+return Library
