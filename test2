@@ -324,6 +324,90 @@ function Library.new(config)
         return control
     end
 
+    -- dropdown: pick one option, or several when multi is true
+    local function addDropdown(p, options, order, multi)
+        local list = options.Options or {}
+        local d = { name = options.Name, height = 28, open = false }
+        local chosen, buttons = {}, {}
+
+        d.holder = make("Frame", { Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1,
+            LayoutOrder = order, ClipsDescendants = true }, p.body)
+        local row = text("TextButton", "", { Position = UDim2.fromOffset(2, 1), Size = UDim2.new(1, -4, 0, 26),
+            BackgroundColor3 = DARK, BackgroundTransparency = 0.6, TextSize = 15,
+            TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd }, d.holder)
+        make("UIPadding", { PaddingRight = UDim.new(0, 28) }, row)
+        local arrow = text("TextLabel", "v", { Position = UDim2.new(1, -28, 0, 1), Size = UDim2.fromOffset(26, 26),
+            BackgroundTransparency = 1 }, d.holder)
+
+        -- multi returns a list in the same order as Options, single returns one option or nil
+        local function value()
+            local out = {}
+            for _, o in ipairs(list) do
+                if chosen[o] then table.insert(out, o) end
+            end
+            if multi then return out end
+            return out[1]
+        end
+
+        local function show()
+            local names = {}
+            for _, o in ipairs(list) do
+                if chosen[o] then table.insert(names, tostring(o)) end
+                buttons[o].BackgroundColor3 = chosen[o] and LIT or DARK
+                buttons[o].BackgroundTransparency = chosen[o] and 0.3 or 0.5
+            end
+            row.Text = "  " .. d.name .. ": " .. (#names > 0 and table.concat(names, ", ") or T.None)
+        end
+
+        local function changed()
+            show()
+            if options.Callback then task.spawn(options.Callback, value()) end
+        end
+
+        local function choose(new)
+            chosen = {}
+            if multi and type(new) == "table" then
+                for _, o in ipairs(new) do chosen[o] = true end
+            elseif new ~= nil then
+                chosen[new] = true
+            end
+            changed()
+        end
+
+        local function setOpen(state)
+            d.open = state
+            d.height = state and 28 + #list * 26 or 28
+            picker.Visible = false
+            tween(arrow, { Rotation = state and 180 or 0 })
+            tween(d.holder, { Size = UDim2.new(1, 0, 0, d.height) })
+            p.update()
+        end
+
+        for i, o in ipairs(list) do
+            buttons[o] = text("TextButton", tostring(o), { Position = UDim2.fromOffset(8, 30 + (i - 1) * 26),
+                Size = UDim2.new(1, -16, 0, 24), TextSize = 15, TextTruncate = Enum.TextTruncate.AtEnd }, d.holder)
+            buttons[o].MouseButton1Click:Connect(function()
+                if multi then
+                    chosen[o] = not chosen[o] or nil
+                    changed()
+                else
+                    choose(o)
+                    setOpen(false)
+                end
+            end)
+        end
+        row.MouseButton1Click:Connect(function() setOpen(not d.open) end)
+
+        show()
+        table.insert(p.modules, d)
+        if options.Default ~= nil then choose(options.Default) end
+
+        local control = {}
+        function control:Set(new) choose(new) end
+        function control:Get() return value() end
+        return control
+    end
+
     function Menu:AddTab(title)
         local column = #panels
         local p = { modules = {}, open = true }
@@ -346,7 +430,7 @@ function Library.new(config)
             local height = 0
             for _, m in ipairs(p.modules) do
                 m.holder.Visible = m.name:lower():find(query, 1, true) ~= nil
-                if m.holder.Visible then height = height + (m.open and 138 or 28) end
+                if m.holder.Visible then height = height + (m.height or (m.open and 138 or 28)) end
             end
             height = p.open and math.min(height, 990 - top) or 0
             tween(p.body, { Size = UDim2.new(1, 0, 0, height) })
@@ -375,6 +459,16 @@ function Library.new(config)
             p.update()
             return control
         end
+        function tab:AddDropdown(options)
+            local control = addDropdown(p, options, #p.modules + 1, false)
+            p.update()
+            return control
+        end
+        function tab:AddMultiDropdown(options)
+            local control = addDropdown(p, options, #p.modules + 1, true)
+            p.update()
+            return control
+        end
         return tab
     end
 
@@ -389,22 +483,41 @@ function Library.new(config)
 
     -- the game locks and hides the mouse every frame, so free it while the menu is open
     local RunService = game:GetService("RunService")
-    make("TextButton", { Modal = true, Text = "", BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 0) }, root)
+    local modal = make("TextButton", { Modal = true, Text = "", BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 0) }, root)
     local function freeMouse()
         UIS.MouseBehavior = Enum.MouseBehavior.Default
         UIS.MouseIconEnabled = true
     end
-    local freeing = false
+    local freeing, wasFirstPerson, oldBehavior, oldIcon, oldMaxZoom = false, false, nil, true, nil
     local function setMouse(free)
         if free == freeing then return end
         freeing = free
         if free then
+            -- remember how the camera and mouse were before the menu opened
+            local cam = workspace.CurrentCamera
+            wasFirstPerson = (cam.CFrame.Position - cam.Focus.Position).Magnitude < 1
+            oldBehavior, oldIcon = UIS.MouseBehavior, UIS.MouseIconEnabled
+            modal.Visible = true
             RunService:BindToRenderStep("MenuFreeMouse", Enum.RenderPriority.Last.Value + 100, freeMouse)
         else
             RunService:UnbindFromRenderStep("MenuFreeMouse")
-            -- back to first person: lock the cursor to the middle and hide it
+            modal.Visible = false -- a visible Modal button keeps the mouse unlocked
+            if not wasFirstPerson then
+                UIS.MouseBehavior, UIS.MouseIconEnabled = oldBehavior, oldIcon
+                return
+            end
             UIS.MouseBehavior = Enum.MouseBehavior.LockCenter
             UIS.MouseIconEnabled = false
+            -- scrolling in the menu can zoom the camera out, so pull it back in
+            local player = Players.LocalPlayer
+            if not oldMaxZoom then
+                oldMaxZoom = player.CameraMaxZoomDistance
+                player.CameraMaxZoomDistance = player.CameraMinZoomDistance
+                task.delay(0.2, function()
+                    player.CameraMaxZoomDistance = oldMaxZoom
+                    oldMaxZoom = nil
+                end)
+            end
         end
     end
 
